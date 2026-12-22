@@ -4,7 +4,7 @@ Perancangan dan simulasi jaringan komputer 3 lantai **BINUS University Kampus An
 
 ## Isi Repositori
 
-* `AOLCompNet.pkt` — Topologi simulasi lengkap 71 ruangan sesuai denah resmi (74 subnet VLSM `10.0.0.0/21`–`10.0.43.16/30`, OSPF Area 0, Router-on-a-Stick, DHCP wireless, DNS `10.0.43.2`, Web `binus.ac.id` `10.0.43.3`, Email `@binus.ac.id` `10.0.43.4`).
+* `AOLCompNet.pkt` — Topologi simulasi 71 ruangan sesuai denah resmi yang telah disederhanakan sesuai review dosen: **tanpa VLAN**, **tanpa trunking** (3 switch tiap lantai langsung ke router lantai), **Core Router `2911`** (tanpa MLS), **13 subnet VLSM per zona** (`10.0.0.0/20`–`10.0.61.144/30`), OSPF Area 0, DHCP wireless per zona, DNS (`10.0.61.130`), Web `binus.ac.id` & `binusmaya.binus.ac.id` (`10.0.61.131`), dan Email `@binus.ac.id` (`10.0.61.132`).
 * `docs/PROJECT_DECISIONS.md` — Dokumentasi desain arsitektur, media UTP Cat6, perhitungan panjang kabel, dan tabel VLSM lengkap.
 * `denah/` — Denah referensi Lantai 5, 6, dan 7 BINUS Kampus Anggrek.
 * `screenshots/` — Bukti pengujian topologi, DHCP wireless, ping lintas lantai, DNS `nslookup`, dan Web Browser `http://binus.ac.id`.

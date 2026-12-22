@@ -39,7 +39,7 @@ Dokumen ini merangkum seluruh keputusan dan asumsi desain arsitektur kelompok un
 | **Ruang Layanan / Kantor** | `SAC` (Lt. 5), `BNLC` & `SLC Lt. 7` (Lt. 7) | 18–20 orang | 36–40 | 10–18 PC | 1 AP | **46–54** *(+1 AP & 1 GW = 48–56)* | **`/26`** (62 usable) |
 | **Ruang Server (`Server SLC`)** | `Server SLC` (Core / Lt. 6 Tengah) | — | 0 | 3 Server (DNS, Web, Email) | 0 | **3** *(+1 GW = 4)* | **`/29`** (6 usable) |
 
-> **Keputusan Final VLSM:** Ukuran subnet disesuaikan secara proporsional terhadap luas dan fungsi ruangan pada denah resmi: **`/21`** (Auditorium), **`/23`** (Lab Besar `724`), **`/24`** (Lab Bahasa `730`), **`/25`** (seluruh Kelas Standar, Lab Standar, & `SLC Lt. 6`), **`/26`** (`SAC`, `BNLC`, `SLC Lt. 7`, Lab Kecil `711A/B/C`), **`/29`** (`Server SLC`), dan **`/30`** (link P2P Core↔Router Lantai). Seluruh Access Point menggunakan **1 SSID seragam** (`Default`) dengan **MAC Address Filter per AP** agar tiap perangkat wireless terhubung ke AP/VLAN ruangannya sendiri.
+> **Keputusan Final VLSM (Revisi Review Dosen):** Untuk menghindari kompleksitas dan beban berlebih dari 70+ VLAN per ruangan, jaringan menggunakan **subnetting VLSM langsung per zona** (**tanpa VLAN** dan **tanpa trunking**): 3 switch zona pada tiap lantai terhubung langsung ke 3 port routed GigabitEthernet (`Gig0/0`, `Gig0/1`, `Gig0/2`) di router lantai masing-masing, menghasilkan total hanya **13 subnet VLSM kontigu** (`1 × /20`, `5 × /21`, `1 × /22`, `1 × /24`, `1 × /25`, `1 × /29`, `3 × /30`). Core menggunakan **Router biasa (`2911`)**, bukan MLS Core. Seluruh Access Point menggunakan **1 SSID seragam (`Default`)** dengan **MAC Address Filter per AP** agar tiap perangkat wireless tetap terhubung ke AP ruangannya sendiri.
 
 ---
 
@@ -51,7 +51,7 @@ Kampus Anggrek memiliki panjang **> 200 meter**, sehingga tiap lantai dibagi men
 * **Panjang total gedung:** `200 meter` (Gedung Lama `~67 m` + Zona Tengah `~66 m` + Gedung Baru `~67 m`).
 * **Lebar gedung:** `50 meter` (koridor & atrium di tengah, deretan ruangan di sisi atas dan bawah).
 * **Tinggi antar lantai:** `4 meter`.
-* **Posisi Core & Ruang Server (`Server SLC`):** Sesuai `denah/lantai6_anggrek.png`, **`Server SLC`** berada di **Zona Tengah Lantai 6** (lantai tengah di antara Lt. 5 dan Lt. 7). Penempatan **MLS Utama (`MLS-Core`)** di ruang MDF / `Server SLC` sejajar vertikal dengan `Router-L5`, `Router-L6`, dan `Router-L7` di Zona Tengah tiap lantai meminimalkan panjang kabel backbone vertikal.
+* **Posisi Core & Ruang Server (`Server SLC`):** Sesuai `denah/lantai6_anggrek.png`, **`Server SLC`** berada di **Zona Tengah Lantai 6** (lantai tengah di antara Lt. 5 dan Lt. 7). Penempatan **`Core-Router` (`2911`)** di ruang MDF / `Server SLC` sejajar vertikal dengan `Router-L5`, `Router-L6`, dan `Router-L7` di Zona Tengah tiap lantai meminimalkan panjang kabel backbone vertikal.
 
 ### Inventaris Ruangan Aktual per Lantai & Zona (Total 71 Ruangan)
 
@@ -75,155 +75,61 @@ Kampus Anggrek memiliki panjang **> 200 meter**, sehingga tiap lantai dibagi men
 
 ## 4. Arsitektur Jaringan, Routing, & DHCP
 
-### Topologi Hierarkis
-1. **Core Layer:** **Multilayer Switch (`MLS-Core`, `3650-24PS`)** di MDF / `Server SLC` sebagai core router utama Kampus Anggrek.
-2. **Distribution Layer (per Lantai):** 1 **Router (`2911`)** di Zona Tengah tiap lantai (`Router-L5`, `Router-L6`, `Router-L7`) terhubung ke `MLS-Core` melalui routed point-to-point link (`/30`).
-3. **Access Layer (per Zona):** 3 Switch Zona (`SW-L<x>-Lama`, `SW-L<x>-Tengah`, `SW-L<x>-Baru`, model `2960-24TT`) per lantai:
-   * `Router-L<x>` (`Gig0/2`) terhubung ke `SW-L<x>-Tengah` (`Gig0/1`) sebagai **802.1Q Trunk**.
-   * `SW-L<x>-Tengah` meneruskan trunk ke `SW-L<x>-Lama` (`Gig0/2` ↔ `Gig0/1`) dan `SW-L<x>-Baru` (`Fa0/24` ↔ `Gig0/1`).
-   * Pada Lantai 5, `SW-L5-Baru` (`Gig0/2`) meneruskan trunk ke **`SW-Auditorium`** (`Gig0/1`) karena Auditorium berada di ujung **Gedung Baru (Sayap Kanan)** sesuai `denah/lantai5_anggrek.png`.
-   * Seluruh kebutuhan port akses di simulasi terpenuhi aman pada `2960-24TT` (maksimal `22/24` port FastEthernet pada `SW-L6-Baru`).
-4. **Ruang Server (`Server SLC`):** Terhubung langsung ke **`MLS-Core` (`Gig1/0/5`, routed port `10.0.43.1/29`)** melalui `SW-Server` (`Gig0/1`, access `VLAN 99`), ditempatkan di level Core (di luar cluster lantai pada Packet Tracer) agar dapat diakses setara dari seluruh lantai.
+### Topologi Hierarkis (Sederhana — Tanpa MLS, Tanpa VLAN, Tanpa Trunking)
+1. **Core Layer:** **Core Router (`Core-Router`, Cisco `2911` + `3× HWIC-1GE-SFP` + `GLC-LH-SMD`)** di MDF / `Server SLC` sebagai router utama Kampus Anggrek (menggantikan MLS Core agar lebih ringan sesuai skala jaringan).
+2. **Distribution Layer (per Lantai):** 1 **Router (`2911` + `1× HWIC-1GE-SFP` + `GLC-LH-SMD`)** di Zona Tengah tiap lantai (`Router-L5`, `Router-L6`, `Router-L7`) terhubung ke `Core-Router` melalui link point-to-point **Fiber Optic 1 Gbps** (`/30`).
+3. **Access Layer (per Zona — Direct ke Router Lantai):** 3 Switch Zona (`SW-L<x>-Lama`, `SW-L<x>-Tengah`, `SW-L<x>-Baru`, model `2960-24TT`) per lantai terhubung **langsung** ke port routed router lantainya (**tanpa trunking dan tanpa VLAN**):
+   * `Router-L<x>` `GigabitEthernet0/0` ↔ `SW-L<x>-Lama` (`Gig0/1`)
+   * `Router-L<x>` `GigabitEthernet0/1` ↔ `SW-L<x>-Tengah` (`Gig0/1`)
+   * `Router-L<x>` `GigabitEthernet0/2` ↔ `SW-L<x>-Baru` (`Gig0/1`)
+   * Pada Lantai 5, `SW-L5-Baru` (`Gig0/2`) terhubung ke **`SW-Auditorium`** (`Gig0/1`) sebagai switch akses biasa (VLAN 1 default) karena Auditorium berada di ujung **Gedung Baru (Sayap Kanan)**.
+4. **Ruang Server (`Server SLC`):** Terhubung langsung ke **`Core-Router` (`GigabitEthernet0/0`, `10.0.61.129/29`)** melalui `SW-Server` (`Gig0/1`, access default VLAN 1), ditempatkan di level Core (di luar cluster lantai pada Packet Tracer).
 
 ### Keputusan Routing & DHCP
-* **Routing Protocol:** **OSPF** (Single-Area `Area 0`, process ID `1`) antar `MLS-Core` (`router-id 1.1.1.1`) dan `Router-L5` (`5.5.5.5`), `Router-L6` (`6.6.6.6`), `Router-L7` (`7.7.7.7`).
-* **DHCP:** Dikonfigurasi langsung di masing-masing **Router Lantai** (`ip dhcp pool`) untuk seluruh ruangan di lantai tersebut, dengan `dns-server 10.0.43.2`.
-* **Pemisahan Fixed IP vs DHCP dalam 1 Subnet Ruangan:**
-  * Setiap pool menggunakan `ip dhcp excluded-address` untuk mencadangkan **Default Gateway (`+1`)** dan seluruh **Fixed IP PC** (`+2..+6` Auditorium, `+2` Kelas Standar, `+2..+42` Lab Standar, `+2..+124` Lab Besar `724`, `+2..+63` Lab Bahasa `730`, `+2..+36` `SLC Lt. 6`, `+2..+16` Lab Kecil `711A/B/C`, `+2..+11` `SAC`/`BNLC`, `+2..+19` `SLC Lt. 7`).
-  * Sisa rentang alamat pada subnet otomatis dibagikan oleh DHCP ke perangkat wireless (HP & Laptop) melalui Access Point ruangan.
+* **Routing Protocol:** **OSPF** (Single-Area `Area 0`, process ID `1`) antar `Core-Router` (`router-id 1.1.1.1`) dan `Router-L5` (`5.5.5.5`), `Router-L6` (`6.6.6.6`), `Router-L7` (`7.7.7.7`).
+* **DHCP:** Dikonfigurasi langsung di masing-masing **Router Lantai** (`ip dhcp pool`) — cukup **3 pool per lantai** (1 pool per zona: `POOL_L<x>_LAMA`, `POOL_L<x>_TENGAH`, `POOL_L<x>_BARU`), seluruhnya membagikan `dns-server 10.0.61.130`.
+* **Pemisahan Fixed IP vs DHCP dalam 1 Subnet Zona:**
+  * Setiap pool menggunakan `ip dhcp excluded-address` untuk mencadangkan **Default Gateway (`.1`)** dan seluruh **Fixed IP PC** di zona tersebut.
+  * Sisa rentang alamat pada subnet zona otomatis dibagikan oleh DHCP ke perangkat wireless (HP & Laptop) melalui Access Point.
 
 ---
 
-## 5. IP Addressing, VLSM, & Struktur VLAN
+## 5. IP Addressing & VLSM per Zona (Tanpa VLAN)
 
 * **Base Network:** `10.0.0.0/8` (IP Private Kelas A).
-* **Metode VLSM:** Pengalokasian dilakukan **berurutan dari blok terbesar ke terkecil** (`/21` → `/23` → `/24` → `/25` → `/26` → `/29` → `/30`) secara **kontigu tanpa celah alamat (0% fragmentation)** dan selaras pada batas pangkat 2 (natural CIDR boundary).
+* **Metode VLSM:** Pengalokasian dilakukan **berurutan dari blok terbesar ke terkecil** (`/20` → `/21` → `/22` → `/24` → `/25` → `/29` → `/30`) secara **kontigu tanpa celah alamat (0% fragmentation)** — total hanya **13 subnet** (turun drastis dari 74 subnet sebelumnya).
 
-### Desain VLAN (1 Ruangan = 1 VLAN = 1 Subnet)
-Konvensi ID VLAN mengikuti **nomor ruangan asli pada denah**:
+### Tabel Lengkap 13 Subnet VLSM (`10.0.0.0/20` s/d `10.0.61.144/30`)
 
-| Lantai / Area | Rentang VLAN ID | Pemetaan Ruangan |
-| :--- | :---: | :--- |
-| **Server SLC (Core)** | `VLAN 99` | Ruang Server (`DNS-Server`, `Web-Server`, `Email-Server`) |
-| **Lantai 5** | `500`, `501–510`, `512–515`, `521–529`, `550` | `500` = Auditorium; `501–510`, `512–515`, `521–529` = 23 Ruang Kelas; `550` = `SAC` |
-| **Lantai 6** | `601–610`, `621–631`, `650` | `601–604` = 4 Ruang Kelas; `605–610` & `621–631` = 17 Lab Komputer; `650` = `SLC Lt. 6` |
-| **Lantai 7** | `701–710`, `711–713`, `721–725`, `727`, `729`, `730`, `750`, `751` | `701–710` & `721–723, 725, 727, 729` = 16 Lab Std; `711/712/713` = 3 Lab Kecil `711A/B/C`; `724` = Lab Besar; `730` = Lab Bahasa; `750` = `BNLC`; `751` = `SLC Lt. 7` |
-
-* **Inter-VLAN Routing:** Router-on-a-Stick pada `GigabitEthernet0/2.<VLAN_ID>` (enkapsulasi `dot1Q`) di masing-masing Router Lantai.
-
-### Ringkasan Alokasi IP VLSM Aktual (`10.0.0.0/21` s/d `10.0.43.16/30`)
-
-| Urutan Blok VLSM | VLAN ID | Jumlah Subnet | Rentang Subnet VLSM | Subnet Mask | Usable Host / Subnet |
-| :--- | :---: | :---: | :--- | :--- | :---: |
-| **1. Auditorium (Lt. 5 — Gedung Baru)** | `500` | 1 | `10.0.0.0/21` | `255.255.248.0` | 2.046 |
-| **2. Lab Komputer Besar `724` (Lt. 7)** | `724` | 1 | `10.0.8.0/23` | `255.255.254.0` | 510 |
-| **3. Lab Bahasa Besar `730` (Lt. 7)** | `730` | 1 | `10.0.10.0/24` | `255.255.255.0` | 254 |
-| **4a. Ruang Kelas Lt. 5 (23 kelas)** | `501–510`, `512–515`, `521–529` | 23 | `10.0.11.0/25` – `10.0.22.0/25` | `255.255.255.128` | 126 |
-| **4b. Kelas, Lab, & SLC Lt. 6 (4 kelas + 17 lab + SLC)** | `601–610`, `650`, `621–631` | 22 | `10.0.22.128/25` – `10.0.33.0/25` | `255.255.255.128` | 126 |
-| **4c. Lab Standar Lt. 7 (16 lab)** | `701–710`, `721–723`, `725`, `727`, `729` | 16 | `10.0.33.128/25` – `10.0.41.0/25` | `255.255.255.128` | 126 |
-| **5. Ruang Layanan & Lab Kecil (6 ruang)** | `550`, `750`, `751`, `711–713` | 6 | `10.0.41.128/26` – `10.0.42.192/26` | `255.255.255.192` | 62 |
-| **6. Ruang Server (`Server SLC`)** | `99` | 1 | `10.0.43.0/29` | `255.255.255.248` | 6 |
-| **7a. P2P `MLS-Core` ↔ `Router-L5`** | — | 1 | `10.0.43.8/30` | `255.255.255.252` | 2 |
-| **7b. P2P `MLS-Core` ↔ `Router-L6`** | — | 1 | `10.0.43.12/30` | `255.255.255.252` | 2 |
-| **7c. P2P `MLS-Core` ↔ `Router-L7`** | — | 1 | `10.0.43.16/30` | `255.255.255.252` | 2 |
-
-> **Catatan:** Total alokasi menggunakan **74 subnet** (`1 × /21`, `1 × /23`, `1 × /24`, `61 × /25`, `6 × /26`, `1 × /29`, `3 × /30`) secara kontigu mulai `10.0.0.0/21` hingga `10.0.43.16/30` (alamat terakhir `10.0.43.19`) dengan **0 alamat terbuang antar-blok**.
-
-<details>
-<summary><strong>Rincian Lengkap 74 Subnet VLSM Sesuai Denah (Klik untuk buka/tutup)</strong></summary>
-
-| No | Ruangan / Link | Lantai & Zona | VLAN | Network / Prefix | Subnet Mask | Gateway | Fixed IP (Excluded) | DHCP Pool (Wireless) | Broadcast |
+| No | Zona / Link | Interface Router | Kebutuhan Host | Network / Prefix | Subnet Mask | Gateway | Excluded (GW + PC Static) | DHCP Pool (Wireless) | Broadcast |
 | :---: | :--- | :--- | :---: | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | Auditorium (Lt. 5) | Lt. 5 — Gedung Baru | `500` | `10.0.0.0/21` | `255.255.248.0` | `10.0.0.1` | `10.0.0.2–10.0.0.6` | `10.0.0.7–10.0.7.254` | `10.0.7.255` |
-| 2 | Lab Besar 724 (Lt. 7) | Lt. 7 — Gedung Baru | `724` | `10.0.8.0/23` | `255.255.254.0` | `10.0.8.1` | `10.0.8.2–10.0.8.124` | `10.0.8.125–10.0.9.254` | `10.0.9.255` |
-| 3 | Lab Bahasa 730 (Lt. 7) | Lt. 7 — Gedung Baru | `730` | `10.0.10.0/24` | `255.255.255.0` | `10.0.10.1` | `10.0.10.2–10.0.10.63` | `10.0.10.64–10.0.10.254` | `10.0.10.255` |
-| 4 | Kelas 501 (Lt. 5) | Lt. 5 — Gedung Lama | `501` | `10.0.11.0/25` | `255.255.255.128` | `10.0.11.1` | `10.0.11.2` | `10.0.11.3–10.0.11.126` | `10.0.11.127` |
-| 5 | Kelas 502 (Lt. 5) | Lt. 5 — Gedung Lama | `502` | `10.0.11.128/25` | `255.255.255.128` | `10.0.11.129` | `10.0.11.130` | `10.0.11.131–10.0.11.254` | `10.0.11.255` |
-| 6 | Kelas 503 (Lt. 5) | Lt. 5 — Gedung Lama | `503` | `10.0.12.0/25` | `255.255.255.128` | `10.0.12.1` | `10.0.12.2` | `10.0.12.3–10.0.12.126` | `10.0.12.127` |
-| 7 | Kelas 504 (Lt. 5) | Lt. 5 — Gedung Lama | `504` | `10.0.12.128/25` | `255.255.255.128` | `10.0.12.129` | `10.0.12.130` | `10.0.12.131–10.0.12.254` | `10.0.12.255` |
-| 8 | Kelas 505 (Lt. 5) | Lt. 5 — Gedung Lama | `505` | `10.0.13.0/25` | `255.255.255.128` | `10.0.13.1` | `10.0.13.2` | `10.0.13.3–10.0.13.126` | `10.0.13.127` |
-| 9 | Kelas 506 (Lt. 5) | Lt. 5 — Gedung Lama | `506` | `10.0.13.128/25` | `255.255.255.128` | `10.0.13.129` | `10.0.13.130` | `10.0.13.131–10.0.13.254` | `10.0.13.255` |
-| 10 | Kelas 507 (Lt. 5) | Lt. 5 — Gedung Lama | `507` | `10.0.14.0/25` | `255.255.255.128` | `10.0.14.1` | `10.0.14.2` | `10.0.14.3–10.0.14.126` | `10.0.14.127` |
-| 11 | Kelas 508 (Lt. 5) | Lt. 5 — Gedung Lama | `508` | `10.0.14.128/25` | `255.255.255.128` | `10.0.14.129` | `10.0.14.130` | `10.0.14.131–10.0.14.254` | `10.0.14.255` |
-| 12 | Kelas 509 (Lt. 5) | Lt. 5 — Gedung Lama | `509` | `10.0.15.0/25` | `255.255.255.128` | `10.0.15.1` | `10.0.15.2` | `10.0.15.3–10.0.15.126` | `10.0.15.127` |
-| 13 | Kelas 510 (Lt. 5) | Lt. 5 — Gedung Lama | `510` | `10.0.15.128/25` | `255.255.255.128` | `10.0.15.129` | `10.0.15.130` | `10.0.15.131–10.0.15.254` | `10.0.15.255` |
-| 14 | Kelas 512 (Lt. 5) | Lt. 5 — Zona Tengah | `512` | `10.0.16.0/25` | `255.255.255.128` | `10.0.16.1` | `10.0.16.2` | `10.0.16.3–10.0.16.126` | `10.0.16.127` |
-| 15 | Kelas 513 (Lt. 5) | Lt. 5 — Zona Tengah | `513` | `10.0.16.128/25` | `255.255.255.128` | `10.0.16.129` | `10.0.16.130` | `10.0.16.131–10.0.16.254` | `10.0.16.255` |
-| 16 | Kelas 514 (Lt. 5) | Lt. 5 — Zona Tengah | `514` | `10.0.17.0/25` | `255.255.255.128` | `10.0.17.1` | `10.0.17.2` | `10.0.17.3–10.0.17.126` | `10.0.17.127` |
-| 17 | Kelas 515 (Lt. 5) | Lt. 5 — Zona Tengah | `515` | `10.0.17.128/25` | `255.255.255.128` | `10.0.17.129` | `10.0.17.130` | `10.0.17.131–10.0.17.254` | `10.0.17.255` |
-| 18 | Kelas 521 (Lt. 5) | Lt. 5 — Gedung Baru | `521` | `10.0.18.0/25` | `255.255.255.128` | `10.0.18.1` | `10.0.18.2` | `10.0.18.3–10.0.18.126` | `10.0.18.127` |
-| 19 | Kelas 522 (Lt. 5) | Lt. 5 — Gedung Baru | `522` | `10.0.18.128/25` | `255.255.255.128` | `10.0.18.129` | `10.0.18.130` | `10.0.18.131–10.0.18.254` | `10.0.18.255` |
-| 20 | Kelas 523 (Lt. 5) | Lt. 5 — Gedung Baru | `523` | `10.0.19.0/25` | `255.255.255.128` | `10.0.19.1` | `10.0.19.2` | `10.0.19.3–10.0.19.126` | `10.0.19.127` |
-| 21 | Kelas 524 (Lt. 5) | Lt. 5 — Gedung Baru | `524` | `10.0.19.128/25` | `255.255.255.128` | `10.0.19.129` | `10.0.19.130` | `10.0.19.131–10.0.19.254` | `10.0.19.255` |
-| 22 | Kelas 525 (Lt. 5) | Lt. 5 — Gedung Baru | `525` | `10.0.20.0/25` | `255.255.255.128` | `10.0.20.1` | `10.0.20.2` | `10.0.20.3–10.0.20.126` | `10.0.20.127` |
-| 23 | Kelas 526 (Lt. 5) | Lt. 5 — Gedung Baru | `526` | `10.0.20.128/25` | `255.255.255.128` | `10.0.20.129` | `10.0.20.130` | `10.0.20.131–10.0.20.254` | `10.0.20.255` |
-| 24 | Kelas 527 (Lt. 5) | Lt. 5 — Gedung Baru | `527` | `10.0.21.0/25` | `255.255.255.128` | `10.0.21.1` | `10.0.21.2` | `10.0.21.3–10.0.21.126` | `10.0.21.127` |
-| 25 | Kelas 528 (Lt. 5) | Lt. 5 — Gedung Baru | `528` | `10.0.21.128/25` | `255.255.255.128` | `10.0.21.129` | `10.0.21.130` | `10.0.21.131–10.0.21.254` | `10.0.21.255` |
-| 26 | Kelas 529 (Lt. 5) | Lt. 5 — Gedung Baru | `529` | `10.0.22.0/25` | `255.255.255.128` | `10.0.22.1` | `10.0.22.2` | `10.0.22.3–10.0.22.126` | `10.0.22.127` |
-| 27 | Kelas 601 (Lt. 6) | Lt. 6 — Gedung Lama | `601` | `10.0.22.128/25` | `255.255.255.128` | `10.0.22.129` | `10.0.22.130` | `10.0.22.131–10.0.22.254` | `10.0.22.255` |
-| 28 | Kelas 602 (Lt. 6) | Lt. 6 — Gedung Lama | `602` | `10.0.23.0/25` | `255.255.255.128` | `10.0.23.1` | `10.0.23.2` | `10.0.23.3–10.0.23.126` | `10.0.23.127` |
-| 29 | Kelas 603 (Lt. 6) | Lt. 6 — Gedung Lama | `603` | `10.0.23.128/25` | `255.255.255.128` | `10.0.23.129` | `10.0.23.130` | `10.0.23.131–10.0.23.254` | `10.0.23.255` |
-| 30 | Kelas 604 (Lt. 6) | Lt. 6 — Gedung Lama | `604` | `10.0.24.0/25` | `255.255.255.128` | `10.0.24.1` | `10.0.24.2` | `10.0.24.3–10.0.24.126` | `10.0.24.127` |
-| 31 | Lab 605 (Lt. 6) | Lt. 6 — Gedung Lama | `605` | `10.0.24.128/25` | `255.255.255.128` | `10.0.24.129` | `10.0.24.130–10.0.24.170` | `10.0.24.171–10.0.24.254` | `10.0.24.255` |
-| 32 | Lab 606 (Lt. 6) | Lt. 6 — Gedung Lama | `606` | `10.0.25.0/25` | `255.255.255.128` | `10.0.25.1` | `10.0.25.2–10.0.25.42` | `10.0.25.43–10.0.25.126` | `10.0.25.127` |
-| 33 | Lab 607 (Lt. 6) | Lt. 6 — Gedung Lama | `607` | `10.0.25.128/25` | `255.255.255.128` | `10.0.25.129` | `10.0.25.130–10.0.25.170` | `10.0.25.171–10.0.25.254` | `10.0.25.255` |
-| 34 | Lab 608 (Lt. 6) | Lt. 6 — Gedung Lama | `608` | `10.0.26.0/25` | `255.255.255.128` | `10.0.26.1` | `10.0.26.2–10.0.26.42` | `10.0.26.43–10.0.26.126` | `10.0.26.127` |
-| 35 | Lab 609 (Lt. 6) | Lt. 6 — Gedung Lama | `609` | `10.0.26.128/25` | `255.255.255.128` | `10.0.26.129` | `10.0.26.130–10.0.26.170` | `10.0.26.171–10.0.26.254` | `10.0.26.255` |
-| 36 | Lab 610 (Lt. 6) | Lt. 6 — Gedung Lama | `610` | `10.0.27.0/25` | `255.255.255.128` | `10.0.27.1` | `10.0.27.2–10.0.27.42` | `10.0.27.43–10.0.27.126` | `10.0.27.127` |
-| 37 | SLC Lt. 6 (Software Lab Center) | Lt. 6 — Zona Tengah | `650` | `10.0.27.128/25` | `255.255.255.128` | `10.0.27.129` | `10.0.27.130–10.0.27.164` | `10.0.27.165–10.0.27.254` | `10.0.27.255` |
-| 38 | Lab 621 (Lt. 6) | Lt. 6 — Gedung Baru | `621` | `10.0.28.0/25` | `255.255.255.128` | `10.0.28.1` | `10.0.28.2–10.0.28.42` | `10.0.28.43–10.0.28.126` | `10.0.28.127` |
-| 39 | Lab 622 (Lt. 6) | Lt. 6 — Gedung Baru | `622` | `10.0.28.128/25` | `255.255.255.128` | `10.0.28.129` | `10.0.28.130–10.0.28.170` | `10.0.28.171–10.0.28.254` | `10.0.28.255` |
-| 40 | Lab 623 (Lt. 6) | Lt. 6 — Gedung Baru | `623` | `10.0.29.0/25` | `255.255.255.128` | `10.0.29.1` | `10.0.29.2–10.0.29.42` | `10.0.29.43–10.0.29.126` | `10.0.29.127` |
-| 41 | Lab 624 (Lt. 6) | Lt. 6 — Gedung Baru | `624` | `10.0.29.128/25` | `255.255.255.128` | `10.0.29.129` | `10.0.29.130–10.0.29.170` | `10.0.29.171–10.0.29.254` | `10.0.29.255` |
-| 42 | Lab 625 (Lt. 6) | Lt. 6 — Gedung Baru | `625` | `10.0.30.0/25` | `255.255.255.128` | `10.0.30.1` | `10.0.30.2–10.0.30.42` | `10.0.30.43–10.0.30.126` | `10.0.30.127` |
-| 43 | Lab 626 (Lt. 6) | Lt. 6 — Gedung Baru | `626` | `10.0.30.128/25` | `255.255.255.128` | `10.0.30.129` | `10.0.30.130–10.0.30.170` | `10.0.30.171–10.0.30.254` | `10.0.30.255` |
-| 44 | Lab 627 (Lt. 6) | Lt. 6 — Gedung Baru | `627` | `10.0.31.0/25` | `255.255.255.128` | `10.0.31.1` | `10.0.31.2–10.0.31.42` | `10.0.31.43–10.0.31.126` | `10.0.31.127` |
-| 45 | Lab 628 (Lt. 6) | Lt. 6 — Gedung Baru | `628` | `10.0.31.128/25` | `255.255.255.128` | `10.0.31.129` | `10.0.31.130–10.0.31.170` | `10.0.31.171–10.0.31.254` | `10.0.31.255` |
-| 46 | Lab 629 (Lt. 6) | Lt. 6 — Gedung Baru | `629` | `10.0.32.0/25` | `255.255.255.128` | `10.0.32.1` | `10.0.32.2–10.0.32.42` | `10.0.32.43–10.0.32.126` | `10.0.32.127` |
-| 47 | Lab 630 (Lt. 6) | Lt. 6 — Gedung Baru | `630` | `10.0.32.128/25` | `255.255.255.128` | `10.0.32.129` | `10.0.32.130–10.0.32.170` | `10.0.32.171–10.0.32.254` | `10.0.32.255` |
-| 48 | Lab 631 (Lt. 6) | Lt. 6 — Gedung Baru | `631` | `10.0.33.0/25` | `255.255.255.128` | `10.0.33.1` | `10.0.33.2–10.0.33.42` | `10.0.33.43–10.0.33.126` | `10.0.33.127` |
-| 49 | Lab 701 (Lt. 7) | Lt. 7 — Gedung Lama | `701` | `10.0.33.128/25` | `255.255.255.128` | `10.0.33.129` | `10.0.33.130–10.0.33.170` | `10.0.33.171–10.0.33.254` | `10.0.33.255` |
-| 50 | Lab 702 (Lt. 7) | Lt. 7 — Gedung Lama | `702` | `10.0.34.0/25` | `255.255.255.128` | `10.0.34.1` | `10.0.34.2–10.0.34.42` | `10.0.34.43–10.0.34.126` | `10.0.34.127` |
-| 51 | Lab 703 (Lt. 7) | Lt. 7 — Gedung Lama | `703` | `10.0.34.128/25` | `255.255.255.128` | `10.0.34.129` | `10.0.34.130–10.0.34.170` | `10.0.34.171–10.0.34.254` | `10.0.34.255` |
-| 52 | Lab 704 (Lt. 7) | Lt. 7 — Gedung Lama | `704` | `10.0.35.0/25` | `255.255.255.128` | `10.0.35.1` | `10.0.35.2–10.0.35.42` | `10.0.35.43–10.0.35.126` | `10.0.35.127` |
-| 53 | Lab 705 (Lt. 7) | Lt. 7 — Gedung Lama | `705` | `10.0.35.128/25` | `255.255.255.128` | `10.0.35.129` | `10.0.35.130–10.0.35.170` | `10.0.35.171–10.0.35.254` | `10.0.35.255` |
-| 54 | Lab 706 (Lt. 7) | Lt. 7 — Gedung Lama | `706` | `10.0.36.0/25` | `255.255.255.128` | `10.0.36.1` | `10.0.36.2–10.0.36.42` | `10.0.36.43–10.0.36.126` | `10.0.36.127` |
-| 55 | Lab 707 (Lt. 7) | Lt. 7 — Gedung Lama | `707` | `10.0.36.128/25` | `255.255.255.128` | `10.0.36.129` | `10.0.36.130–10.0.36.170` | `10.0.36.171–10.0.36.254` | `10.0.36.255` |
-| 56 | Lab 708 (Lt. 7) | Lt. 7 — Gedung Lama | `708` | `10.0.37.0/25` | `255.255.255.128` | `10.0.37.1` | `10.0.37.2–10.0.37.42` | `10.0.37.43–10.0.37.126` | `10.0.37.127` |
-| 57 | Lab 709 (Lt. 7) | Lt. 7 — Gedung Lama | `709` | `10.0.37.128/25` | `255.255.255.128` | `10.0.37.129` | `10.0.37.130–10.0.37.170` | `10.0.37.171–10.0.37.254` | `10.0.37.255` |
-| 58 | Lab 710 (Lt. 7) | Lt. 7 — Gedung Lama | `710` | `10.0.38.0/25` | `255.255.255.128` | `10.0.38.1` | `10.0.38.2–10.0.38.42` | `10.0.38.43–10.0.38.126` | `10.0.38.127` |
-| 59 | Lab 721 (Lt. 7) | Lt. 7 — Gedung Baru | `721` | `10.0.38.128/25` | `255.255.255.128` | `10.0.38.129` | `10.0.38.130–10.0.38.170` | `10.0.38.171–10.0.38.254` | `10.0.38.255` |
-| 60 | Lab 722 (Lt. 7) | Lt. 7 — Gedung Baru | `722` | `10.0.39.0/25` | `255.255.255.128` | `10.0.39.1` | `10.0.39.2–10.0.39.42` | `10.0.39.43–10.0.39.126` | `10.0.39.127` |
-| 61 | Lab 723 (Lt. 7) | Lt. 7 — Gedung Baru | `723` | `10.0.39.128/25` | `255.255.255.128` | `10.0.39.129` | `10.0.39.130–10.0.39.170` | `10.0.39.171–10.0.39.254` | `10.0.39.255` |
-| 62 | Lab 725 (Lt. 7) | Lt. 7 — Gedung Baru | `725` | `10.0.40.0/25` | `255.255.255.128` | `10.0.40.1` | `10.0.40.2–10.0.40.42` | `10.0.40.43–10.0.40.126` | `10.0.40.127` |
-| 63 | Lab 727 (Lt. 7) | Lt. 7 — Gedung Baru | `727` | `10.0.40.128/25` | `255.255.255.128` | `10.0.40.129` | `10.0.40.130–10.0.40.170` | `10.0.40.171–10.0.40.254` | `10.0.40.255` |
-| 64 | Lab 729 (Lt. 7) | Lt. 7 — Gedung Baru | `729` | `10.0.41.0/25` | `255.255.255.128` | `10.0.41.1` | `10.0.41.2–10.0.41.42` | `10.0.41.43–10.0.41.126` | `10.0.41.127` |
-| 65 | SAC - Student Advisory Center (Lt. 5) | Lt. 5 — Zona Tengah | `550` | `10.0.41.128/26` | `255.255.255.192` | `10.0.41.129` | `10.0.41.130–10.0.41.139` | `10.0.41.140–10.0.41.190` | `10.0.41.191` |
-| 66 | BNLC - BINUS Language Center (Lt. 7) | Lt. 7 — Zona Tengah | `750` | `10.0.41.192/26` | `255.255.255.192` | `10.0.41.193` | `10.0.41.194–10.0.41.203` | `10.0.41.204–10.0.41.254` | `10.0.41.255` |
-| 67 | SLC Lt. 7 (Software Lab Center) | Lt. 7 — Zona Tengah | `751` | `10.0.42.0/26` | `255.255.255.192` | `10.0.42.1` | `10.0.42.2–10.0.42.19` | `10.0.42.20–10.0.42.62` | `10.0.42.63` |
-| 68 | Lab 711A (Lt. 7) | Lt. 7 — Zona Tengah | `711` | `10.0.42.64/26` | `255.255.255.192` | `10.0.42.65` | `10.0.42.66–10.0.42.80` | `10.0.42.81–10.0.42.126` | `10.0.42.127` |
-| 69 | Lab 711B (Lt. 7) | Lt. 7 — Zona Tengah | `712` | `10.0.42.128/26` | `255.255.255.192` | `10.0.42.129` | `10.0.42.130–10.0.42.144` | `10.0.42.145–10.0.42.190` | `10.0.42.191` |
-| 70 | Lab 711C (Lt. 7) | Lt. 7 — Zona Tengah | `713` | `10.0.42.192/26` | `255.255.255.192` | `10.0.42.193` | `10.0.42.194–10.0.42.208` | `10.0.42.209–10.0.42.254` | `10.0.42.255` |
-| 71 | Server SLC (Ruang Server - Core) | Lt. 6 — Zona Tengah (Core) | `99` | `10.0.43.0/29` | `255.255.255.248` | `10.0.43.1` | `10.0.43.2–10.0.43.4` | — | `10.0.43.7` |
-| 72 | P2P MLS <-> Router Lt. 5 | Core (P2P) | — | `10.0.43.8/30` | `255.255.255.252` | — | 10.0.43.9 (MLS), 10.0.43.10 (Router) | — | `10.0.43.11` |
-| 73 | P2P MLS <-> Router Lt. 6 | Core (P2P) | — | `10.0.43.12/30` | `255.255.255.252` | — | 10.0.43.13 (MLS), 10.0.43.14 (Router) | — | `10.0.43.15` |
-| 74 | P2P MLS <-> Router Lt. 7 | Core (P2P) | — | `10.0.43.16/30` | `255.255.255.252` | — | 10.0.43.17 (MLS), 10.0.43.18 (Router) | — | `10.0.43.19` |
-
-</details>
+| 1 | **Lt. 5 — Gedung Baru** *(9 Kelas + Auditorium)* | `Router-L5 Gig0/2` | 2.328 | `10.0.0.0/20` | `255.255.240.0` | `10.0.0.1` | `10.0.0.1–10.0.0.50` | `10.0.0.51–10.0.15.254` | `10.0.15.255` |
+| 2 | **Lt. 6 — Gedung Baru** *(11 Lab Std)* | `Router-L6 Gig0/2` | 1.365 | `10.0.16.0/21` | `255.255.248.0` | `10.0.16.1` | `10.0.16.1–10.0.17.254` | `10.0.18.0–10.0.23.254` | `10.0.23.255` |
+| 3 | **Lt. 7 — Gedung Baru** *(6 Lab + Lab 724 + 730)* | `Router-L7 Gig0/2` | 1.304 | `10.0.24.0/21` | `255.255.248.0` | `10.0.24.1` | `10.0.24.1–10.0.25.254` | `10.0.26.0–10.0.31.254` | `10.0.31.255` |
+| 4 | **Lt. 5 — Gedung Lama** *(10 Kelas Std)* | `Router-L5 Gig0/0` | 1.241 | `10.0.32.0/21` | `255.255.248.0` | `10.0.32.1` | `10.0.32.1–10.0.32.50` | `10.0.32.51–10.0.39.254` | `10.0.39.255` |
+| 5 | **Lt. 6 — Gedung Lama** *(4 Kelas + 6 Lab)* | `Router-L6 Gig0/0` | 1.241 | `10.0.40.0/21` | `255.255.248.0` | `10.0.40.1` | `10.0.40.1–10.0.40.254` | `10.0.41.0–10.0.47.254` | `10.0.47.255` |
+| 6 | **Lt. 7 — Gedung Lama** *(10 Lab Std)* | `Router-L7 Gig0/0` | 1.241 | `10.0.48.0/21` | `255.255.248.0` | `10.0.48.1` | `10.0.48.1–10.0.49.254` | `10.0.50.0–10.0.55.254` | `10.0.55.255` |
+| 7 | **Lt. 5 — Zona Tengah** *(4 Kelas + SAC)* | `Router-L5 Gig0/1` | 544 | `10.0.56.0/22` | `255.255.252.0` | `10.0.56.1` | `10.0.56.1–10.0.56.50` | `10.0.56.51–10.0.59.254` | `10.0.59.255` |
+| 8 | **Lt. 7 — Zona Tengah** *(BNLC + SLC7 + 711A/B/C)* | `Router-L7 Gig0/1` | 241 | `10.0.60.0/24` | `255.255.255.0` | `10.0.60.1` | `10.0.60.1–10.0.60.80` | `10.0.60.81–10.0.60.254` | `10.0.60.255` |
+| 9 | **Lt. 6 — Zona Tengah** *(SLC Lt. 6)* | `Router-L6 Gig0/1` | 107 | `10.0.61.0/25` | `255.255.255.128` | `10.0.61.1` | `10.0.61.1–10.0.61.40` | `10.0.61.41–10.0.61.126` | `10.0.61.127` |
+| 10 | **Ruang Server (`Server SLC`)** | `Core-Router Gig0/0` | 4 | `10.0.61.128/29` | `255.255.255.248` | `10.0.61.129` | `10.0.61.130–10.0.61.132` | — | `10.0.61.135` |
+| 11 | **P2P `Core-Router` ↔ `Router-L5`** | `Gig0/0/0 ↔ Gig0/0/0 (FO)` | 2 | `10.0.61.136/30` | `255.255.255.252` | — | `.137` (Core), `.138` (L5) | — | `10.0.61.139` |
+| 12 | **P2P `Core-Router` ↔ `Router-L6`** | `Gig0/1/0 ↔ Gig0/0/0 (FO)` | 2 | `10.0.61.140/30` | `255.255.255.252` | — | `.141` (Core), `.142` (L6) | — | `10.0.61.143` |
+| 13 | **P2P `Core-Router` ↔ `Router-L7`** | `Gig0/2/0 ↔ Gig0/0/0 (FO)` | 2 | `10.0.61.144/30` | `255.255.255.252` | — | `.145` (Core), `.146` (L7) | — | `10.0.61.147` |
 
 ---
 
-## 6. Application Layer (`Server SLC` — `VLAN 99`, `10.0.43.0/29`)
+## 6. Application Layer (`Server SLC` — `10.0.61.128/29`)
 
-Seluruh layanan dijalankan pada **3 server terpisah** di Ruang **`Server SLC`** (IP Static, Gateway `10.0.43.1` pada `MLS-Core` `Gig1/0/5`):
+Seluruh layanan dijalankan pada **3 server terpisah** di Ruang **`Server SLC`** (IP Static, Gateway `10.0.61.129` pada `Core-Router` `Gig0/0`):
 
 | Server | IP Static | Subnet Mask | Gateway | Layanan & Konfigurasi Packet Tracer |
 | :--- | :--- | :--- | :--- | :--- |
-| **DNS Server (`DNS-Server`)** | `10.0.43.2` | `255.255.255.248` | `10.0.43.1` | DNS **On** — A-Record: `binus.ac.id` → `10.0.43.3`, `www.binus.ac.id` → `10.0.43.3`, `mail.binus.ac.id` → `10.0.43.4` |
-| **Web Server (`Web-Server`)** | `10.0.43.3` | `255.255.255.248` | `10.0.43.1` | HTTP **On** & HTTPS **On** — hosting halaman portal BINUS University (`index.html`) |
-| **Email Server (`Email-Server`)** | `10.0.43.4` | `255.255.255.248` | `10.0.43.1` | SMTP **On** & POP3 **On** — Domain Name `binus.ac.id` + akun user uji (`dosen` & `mahasiswa`, password `binus123`) |
+| **DNS Server (`DNS-Server`)** | `10.0.61.130` | `255.255.255.248` | `10.0.61.129` | DNS **On** — A-Record: `binus.ac.id` → `10.0.61.131`, `www.binus.ac.id` → `10.0.61.131`, `binusmaya.binus.ac.id` → `10.0.61.131`, `mail.binus.ac.id` → `10.0.61.132` |
+| **Web Server (`Web-Server`)** | `10.0.61.131` | `255.255.255.248` | `10.0.61.129` | HTTP **On** & HTTPS **On** — hosting halaman portal BINUS University (`index.html`) |
+| **Email Server (`Email-Server`)** | `10.0.61.132` | `255.255.255.248` | `10.0.61.129` | SMTP **On** & POP3 **On** — Domain Name `binus.ac.id` + akun user uji (`auditorium`, `dosen`, `mahasiswa`, password `binus123`) |
 
-* **Distribusi DNS ke Client:** Seluruh DHCP pool di `Router-L5`, `Router-L6`, dan `Router-L7` menyertakan `dns-server 10.0.43.2`, serta seluruh PC Fixed IP mengisi DNS Server = `10.0.43.2`.
+* **Distribusi DNS ke Client:** Seluruh DHCP pool di `Router-L5`, `Router-L6`, dan `Router-L7` menyertakan `dns-server 10.0.61.130`, serta seluruh 70 PC Fixed IP mengisi DNS Server = `10.0.61.130`.
 
 ---
 
@@ -232,10 +138,9 @@ Seluruh layanan dijalankan pada **3 server terpisah** di Ruang **`Server SLC`** 
 ### Media & Konektor
 | Segmen Koneksi | Media | Konektor | Alasan |
 | :--- | :--- | :--- | :--- |
-| **`MLS-Core` ↔ `Router-L5`, `Router-L6`, `Router-L7`** | UTP Cat6 (Straight-Through) | RJ45 | Jarak vertikal antar-lantai 5–10 m (< 100 m), sesuai port RJ45 bawaan `3650-24PS` & `2911` |
-| **`MLS-Core` ↔ `SW-Server` (`Server SLC`)** | UTP Cat6 (Straight-Through) | RJ45 | Berada di ruang server/MDF yang sama (~5 m), `Gig1/0/5` ↔ `Gig0/1` |
-| **`Router-L<x>` (`Gig0/2`) ↔ `SW-L<x>-Tengah`** | UTP Cat6 (Straight-Through) | RJ45 | Berada di rak Zona Tengah yang sama (~5 m), link trunk Router-on-a-Stick |
-| **`SW-L<x>-Tengah` ↔ `SW-L<x>-Lama` & `SW-L<x>-Baru`** | UTP Cat6 (Cross-Over) | RJ45 | Jarak antar-zona ~75 m (di bawah batas 100 m Cat6 `1000BASE-T`) |
+| **`Core-Router` ↔ `Router-L5`, `Router-L6`, `Router-L7`** | Fiber Optic (`HWIC-1GE-SFP` + `GLC-LH-SMD`) | LC (1000BASE-LX/LH) | Backbone vertikal antar-lantai 1 Gbps, bebas interferensi elektromagnetik |
+| **`Core-Router` ↔ `SW-Server` (`Server SLC`)** | UTP Cat6 (Straight-Through) | RJ45 | Berada di ruang server/MDF yang sama (~5 m), `Gig0/0` ↔ `Gig0/1` |
+| **`Router-L<x>` (`Gig0/0–0/2`) ↔ `SW-L<x>-Lama`, `Tengah`, `Baru`** | UTP Cat6 (Straight-Through) | RJ45 | 3 Switch zona terhubung langsung ke Router lantai tanpa trunking (~5 m Tengah, ~75 m Lama/Baru) |
 | **`SW-L5-Baru` ↔ `SW-Auditorium`** | UTP Cat6 (Cross-Over) | RJ45 | Switch-to-Switch ke ujung kanan Gedung Baru Lt. 5 (~25 m) |
 | **Switch Zona / Auditorium / Server ↔ PC / AP / Server** | UTP Cat6 (Straight-Through) | RJ45 | Koneksi akses jarak < 100 m, mendukung 100 Mbps–1 Gbps |
 
@@ -279,18 +184,17 @@ Seluruh layanan dijalankan pada **3 server terpisah** di Ruang **`Server SLC`** 
 ### Model Perangkat di Cisco Packet Tracer
 | Peran | Model PT | Jumlah di Simulasi | Catatan |
 | :--- | :--- | :---: | :--- |
-| **Core Router / MLS** | `3650-24PS` *(Multilayer Switch)* | 1 | Layer 3 routing (`ip routing`), OSPF Area 0, routed ports `Gig1/0/2–5` |
-| **Router Lantai (Lt. 5, 6, 7)** | `2911` | 3 | 3 port Gigabit RJ45; subinterface 802.1Q (Router-on-a-Stick), OSPF, DHCP Pool |
-| **Switch Zona, Auditorium, & Server** | `2960-24TT` | 11 | 9 Switch Zona (`3/lantai`) + 1 `SW-Auditorium` + 1 `SW-Server` |
-| **Access Point** | `AccessPoint-PT` *(Layer 2)* | 77 | 6 AP Auditorium + 2 AP Lab `724` + 2 AP Lab `730` + 67 AP ruangan lain; 1 SSID seragam + MAC Filter |
-| **Server (`Server SLC`)** | `Server-PT` | 3 | `DNS-Server` (`10.0.43.2`), `Web-Server` (`10.0.43.3`), `Email-Server` (`10.0.43.4`) |
+| **Core Router** | `2911` + `3× HWIC-1GE-SFP` (`GLC-LH-SMD`) | 1 | Router biasa (tanpa MLS Core); OSPF Area 0, `Gig0/0` ke Server SLC, `Gig0/0/0–0/2/0` Fiber 1 Gbps ke Router Lantai |
+| **Router Lantai (Lt. 5, 6, 7)** | `2911` + `1× HWIC-1GE-SFP` (`GLC-LH-SMD`) | 3 | 3 port Gigabit UTP langsung ke 3 Switch Zona + 1 port Fiber 1 Gbps ke Core (tanpa VLAN/trunking), OSPF, 3 DHCP Pool/lantai |
+| **Switch Zona, Auditorium, & Server** | `2960-24TT` | 11 | 9 Switch Zona (`3/lantai`) + 1 `SW-Auditorium` + 1 `SW-Server` (semua Layer 2 biasa, tanpa trunk) |
+| **Access Point** | `AccessPoint-PT` *(Layer 2)* | 77 | 6 AP Auditorium + 2 AP Lab `724` + 2 AP Lab `730` + 67 AP ruangan lain; 1 SSID seragam (`Default`) + MAC Filter |
+| **Server (`Server SLC`)** | `Server-PT` | 3 | `DNS-Server` (`10.0.61.130`), `Web-Server` (`10.0.61.131`), `Email-Server` (`10.0.61.132`) |
 | **End Devices (Representatif)** | `PC-PT`, `Laptop-PT`, `SMARTPHONE-PT` | 210 | 1 PC Fixed IP + 1 Laptop DHCP + 1 Smartphone DHCP per ruangan (70 ruangan user) |
 
 ---
 
 ## 8. Status Implementasi & Checklist
 
-- [x] Inventaris 71 ruangan diselaraskan penuh terhadap denah resmi & pembagian kelompok (Lt. 5: 1 Auditorium + 23 Kelas + SAC; Lt. 6: 4 Kelas `601–604` + 17 Lab `605–610, 621–631` + `SLC Lt. 6` + `Server SLC`; Lt. 7: 21 Lab `701–710, 711A-C, 721–730` + `BNLC` + `SLC Lt. 7`).
-- [x] Desain **VLAN per ruangan** (`99`, `500–550`, `601–650`, `701–751`) dan tabel **74 subnet VLSM kontigu** (`10.0.0.0/21` s/d `10.0.43.16/30`) diverifikasi bebas celah & tumpang tindih.
-- [x] Perhitungan media UTP Cat6 & panjang kabel diperbarui untuk seluruh 71 ruangan (tarikan langsung & optimasi switch lokal).
-- [x] Pembaruan topologi, konfigurasi OSPF/VLAN/DHCP/DNS/Web/Email, dan verifikasi end-to-end pada `AOLCompNet.pkt` di Cisco Packet Tracer 9.0.1 selesai (OSPF FULL 4 router / 0 gap, 140/140 wireless DHCP aktif, ping lintas 3 lantai 4/4, `nslookup`, Web HTTP/HTTPS `binus.ac.id`, dan Email `@binus.ac.id`).
+- [x] Revisi review dosen diterapkan penuh: **tanpa VLAN per ruangan**, **tanpa trunking** (3 switch tiap lantai langsung ke `Gig0/0–0/2` Router lantai), dan **tanpa MLS Core** (diganti `Core-Router` `2911`).
+- [x] Tabel **13 subnet VLSM kontigu** (`10.0.0.0/20` s/d `10.0.61.144/30`) untuk 9 zona + Ruang Server + 3 link P2P diverifikasi bebas celah & tumpang tindih.
+- [x] Pengujian live end-to-end di Cisco Packet Tracer 9.0.1 lulus 100%: OSPF `FULL` (4 router / 6 neighbor), ping lintas 3 lantai & ke seluruh 3 server OK, DHCP wireless aktif (`10.0.32.51/21`, dll.), `nslookup binus.ac.id` → `10.0.61.131`, Web Browser `http://binus.ac.id` & `http://binusmaya.binus.ac.id` tampil penuh (25 KB), dan Email Server `@binus.ac.id` (SMTP/POP3) aktif.
